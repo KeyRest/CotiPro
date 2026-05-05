@@ -316,6 +316,26 @@ export function renderQuotationForm(editId) {
   };
 
   document.getElementById('q-download')?.addEventListener('click', () => {
-    if (existing) generatePDF(existing).then(() => showToast('PDF descargado', 'success'));
+    const clientId = document.getElementById('q-client').value;
+    if (!clientId) { showToast('Selecciona un cliente para descargar', 'error'); return; }
+
+    // Guardar primero con los datos actuales del formulario
+    const saved = saveQuotation({
+      id: existing?.id || undefined,
+      number: existing?.number || undefined,
+      clientId,
+      author: document.getElementById('q-author').value.trim(),
+      date: document.getElementById('q-date').value,
+      validityDays: parseInt(document.getElementById('q-validity').value) || 15,
+      comments: document.getElementById('q-comments').value.trim(),
+      activities: activities.filter(a => a.trim()),
+      priceItems: priceItems.filter(p => p.description.trim()),
+      footerNote: document.getElementById('q-footer-note').value.trim(),
+      status: existing?.status || 'pending',
+    });
+    showToast('Cotización guardada', 'success');
+
+    // Generar PDF con los datos recién guardados
+    generatePDF(saved).then(() => showToast('PDF descargado', 'success'));
   });
 }
