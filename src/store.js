@@ -1,5 +1,16 @@
 // ===== DATA STORE (localStorage, ready for Supabase migration) =====
 
+// Fallback para contextos no seguros (HTTP sin SSL)
+function generateUUID() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
 const STORAGE_KEYS = {
   clients: 'cotipro_clients',
   quotations: 'cotipro_quotations',
@@ -29,7 +40,7 @@ export function saveClient(client) {
     const idx = clients.findIndex(c => c.id === client.id);
     if (idx >= 0) clients[idx] = { ...clients[idx], ...client, updatedAt: new Date().toISOString() };
   } else {
-    client.id = crypto.randomUUID();
+    client.id = generateUUID();
     client.createdAt = new Date().toISOString();
     client.updatedAt = client.createdAt;
     clients.push(client);
@@ -64,7 +75,7 @@ export function saveQuotation(quotation) {
     const idx = quotations.findIndex(q => q.id === quotation.id);
     if (idx >= 0) quotations[idx] = { ...quotations[idx], ...quotation, updatedAt: new Date().toISOString() };
   } else {
-    quotation.id = crypto.randomUUID();
+    quotation.id = generateUUID();
     quotation.number = getNextNumber();
     quotation.createdAt = new Date().toISOString();
     quotation.updatedAt = quotation.createdAt;
