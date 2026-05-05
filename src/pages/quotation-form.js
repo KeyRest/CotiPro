@@ -201,11 +201,12 @@ export function renderQuotationForm(editId) {
     const container = document.getElementById('custom-spaces-container');
     const row = document.createElement('div');
     row.className = 'custom-space-row';
-    row.style = 'display: flex; align-items: center; gap: 8px;';
+    row.style = 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;';
     row.innerHTML = `
       <input type="checkbox" class="chk-custom" checked />
-      <input type="text" class="form-control name-custom" placeholder="Ej: Terraza" style="width: 150px; height: 28px;" />
-      <input type="number" class="form-control qty-custom" value="1" min="1" style="width: 60px; height: 28px; padding: 2px 5px;" />
+      <input type="text" class="form-control name-custom" placeholder="Ej: Terraza" style="width: 140px; height: 28px;" />
+      <input type="number" class="form-control qty-custom" value="1" min="1" style="width: 55px; height: 28px; padding: 2px 5px;" title="Cantidad" />
+      <input type="number" class="form-control price-custom" value="0" min="0" step="0.01" style="width: 130px; height: 28px; padding: 2px 5px;" placeholder="Precio ₡" title="Precio en colones" />
       <button type="button" class="btn btn-outline btn-sm btn-remove-custom" style="padding: 2px 6px; height: 28px;">${icons.x}</button>
     `;
     row.querySelector('.btn-remove-custom').onclick = () => row.remove();
@@ -232,16 +233,24 @@ export function renderQuotationForm(editId) {
       rooms.push(`${bQty} baño${bQty > 1 ? 's' : ''}`);
     }
 
+    // Recopilar espacios personalizados con precios
+    const customSpaceRubros = [];
     document.querySelectorAll('.custom-space-row').forEach(row => {
       const isChecked = row.querySelector('.chk-custom').checked;
       const name = row.querySelector('.name-custom').value.trim();
       const qty = parseInt(row.querySelector('.qty-custom').value) || 1;
+      const price = parseFloat(row.querySelector('.price-custom').value) || 0;
       
       if (isChecked && name) {
         if (qty > 1) {
           rooms.push(`${qty} ${name}`); 
         } else {
           rooms.push(name);
+        }
+        // Agregar como rubro de precio si tiene precio
+        if (price > 0) {
+          const label = qty > 1 ? `${name} (x${qty})` : name;
+          customSpaceRubros.push({ description: label, amount: price });
         }
       }
     });
@@ -254,7 +263,7 @@ export function renderQuotationForm(editId) {
 
     const newComment = `Proyecto de vivienda llave en mano, el cual incluye mano de obra especializada y materiales de primera calidad. Contempla la construcción de ${m2} m² en block, distribuidos de manera óptima contando con ${roomsStr}. Todo bajo los más altos estándares de calidad y normativas vigentes.`;
 
-    // Asignar a la caja de texto de comentarios en vez de las actividades
+    // Asignar a la caja de texto de comentarios
     document.getElementById('q-comments').value = newComment;
 
     activities = [
@@ -272,10 +281,12 @@ export function renderQuotationForm(editId) {
       "Pluviales contempla, colocación de canoas, bajantes, cajas de registro y tuveria pluvial."
     ];
 
+    // 3 rubros base + los rubros de espacios personalizados con precio
     priceItems = [
       { description: "Costo total de construcción de la vivienda (llave en mano).", amount: m2 * costM2 },
       { description: "Costo de ingenieria de la vivienda, incluye diseño de la casa, firma de planos y presupuesto, tramitar ante CFIA, Municipalidad y supervision en todo el proceso constructivo.", amount: m2 * engM2 },
-      { description: "Estudio de suelo", amount: soil }
+      { description: "Estudio de suelo", amount: soil },
+      ...customSpaceRubros
     ];
 
     renderActivities();
