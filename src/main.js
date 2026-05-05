@@ -7,8 +7,16 @@ import { renderQuotations } from './pages/quotations.js';
 import { renderQuotationForm } from './pages/quotation-form.js';
 import { icons } from './icons.js';
 
+import { initStore } from './store.js';
+
 renderLayout();
 
+// Start the app: sync from Supabase, then route
+initStore().then(() => {
+  onNavigate(route);
+  if (!window.location.hash) window.location.hash = '#dashboard';
+  else route(currentPage());
+});
 function route(page) {
   updateActiveNav();
   if (page === 'dashboard' || !page) return renderDashboard();
@@ -23,6 +31,4 @@ function route(page) {
   }
 }
 
-onNavigate(route);
-if (!window.location.hash) window.location.hash = '#dashboard';
-else route(currentPage());
+

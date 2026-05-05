@@ -1,6 +1,12 @@
-// ===== DATA STORE (localStorage, ready for Supabase migration) =====
+import { createClient } from '@supabase/supabase-js';
 
-// Fallback para contextos no seguros (HTTP sin SSL)
+// ===== SUPABASE CLIENT =====
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+// ===== DATA STORE (Offline-first approach) =====
+
 function generateUUID() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -25,6 +31,55 @@ function save(key, data) {
   localStorage.setItem(key, JSON.stringify(data));
 }
 
+// Inicializa la app descargando datos de Supabase a la caché local
+export async function initStore() {
+  try {
+    const [clientsRes, quotesRes] = await Promise.all([
+      supabase.from('clients').select('*'),
+      supabase.from('quotations').select('*')
+    ]);
+
+    if (clientsRes.data) {
+      // Map snake_case to camelCase
+      const clients = clientsRes.data.map(c => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        email: c.email,
+        address: c.address,
+        createdAt: c.created_at,
+        updatedAt: c.updated_at
+      }));
+      save(STORAGE_KEYS.clients, clients);
+    }
+
+    if (quotesRes.data) {
+      const quotes = quotesRes.data.map(q => ({
+        id: q.id,
+        number: q.number,
+        clientId: q.client_id,
+        author: q.author,
+        date: q.date,
+        validityDays: q.validity_days,
+        comments: q.comments,
+        activities: q.activities,
+        priceItems: q.price_items,
+        footerNote: q.footer_note,
+        status: q.status,
+        createdAt: q.created_at,
+        updatedAt: q.updated_at
+      }));
+      save(STORAGE_KEYS.quotations, quotes);
+      
+      // Actualizar el contador interno si hace falta
+      const maxNumber = quotes.reduce((max, q) => Math.max(max, q.number || 0), 0);
+      save(STORAGE_KEYS.counter, maxNumber);
+    }
+  } catch (error) {
+    console.error("Error sincronizando con Supabase al inicio:", error);
+  }
+}
+
 // ===== CLIENTS =====
 export function getClients() {
   return load(STORAGE_KEYS.clients) || [];
@@ -45,13 +100,29 @@ export function saveClient(client) {
     client.updatedAt = client.createdAt;
     clients.push(client);
   }
+  // Guardar en local (síncrono, UI rápido)
   save(STORAGE_KEYS.clients, clients);
+  
+  // Guardar en la nube (background)
+  supabase.from('clients').upsert({
+    id: client.id,
+    name: client.name,
+    phone: client.phone,
+    email: client.email,
+    address: client.address,
+    created_at: client.createdAt,
+    updated_at: client.updatedAt
+  }).then(({error}) => { if(error) console.error("Sync error:", error); });
+
   return client;
 }
 
 export function deleteClient(id) {
   const clients = getClients().filter(c => c.id !== id);
   save(STORAGE_KEYS.clients, clients);
+  
+  // Borrar en la nube
+  supabase.from('clients').delete().eq('id', id).then();
 }
 
 // ===== QUOTATIONS =====
@@ -82,13 +153,35 @@ export function saveQuotation(quotation) {
     quotation.status = quotation.status || 'pending';
     quotations.push(quotation);
   }
+  // Guardar en local
   save(STORAGE_KEYS.quotations, quotations);
+
+  // Guardar en la nube (background)
+  supabase.from('quotations').upsert({
+    id: quotation.id,
+    number: quotation.number,
+    client_id: quotation.clientId,
+    author: quotation.author,
+    date: quotation.date,
+    validity_days: quotation.validityDays,
+    comments: quotation.comments,
+    activities: quotation.activities,
+    price_items: quotation.priceItems,
+    footer_note: quotation.footerNote,
+    status: quotation.status,
+    created_at: quotation.createdAt,
+    updated_at: quotation.updatedAt
+  }).then(({error}) => { if(error) console.error("Sync error:", error); });
+
   return quotation;
 }
 
 export function deleteQuotation(id) {
   const quotations = getQuotations().filter(q => q.id !== id);
   save(STORAGE_KEYS.quotations, quotations);
+
+  // Borrar en la nube
+  supabase.from('quotations').delete().eq('id', id).then();
 }
 
 // ===== HELPERS =====
@@ -98,11 +191,9 @@ export function formatCurrency(amount) {
 
 export function formatDate(dateStr) {
   if (!dateStr) return '';
-  // Convertir respetando zona horaria local
   const d = new Date(dateStr);
   const userTimezoneOffset = d.getTimezoneOffset() * 60000;
   const localDate = new Date(d.getTime() + userTimezoneOffset);
-  
   return new Intl.DateTimeFormat('es-CR', { day: 'numeric', month: 'long', year: 'numeric' }).format(localDate);
 }
 
