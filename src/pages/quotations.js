@@ -71,7 +71,8 @@ export function renderQuotations() {
     wrap.querySelectorAll('.q-edit').forEach(b => b.onclick = () => navigate('edit-quotation-' + b.dataset.id));
     wrap.querySelectorAll('.q-pdf').forEach(b => b.onclick = () => {
       const q = getQuotations().find(q => q.id === b.dataset.id);
-      if (q) generatePDF(q).then(() => showToast('PDF descargado', 'success'));
+      const c = getClients().find(cl => cl.id === q?.clientId) || {};
+      if (q) generatePDF(q, c).then(() => showToast('PDF descargado', 'success'));
     });
     wrap.querySelectorAll('.q-del').forEach(b => b.onclick = () => {
       if (confirm('¿Eliminar esta cotización?')) { deleteQuotation(b.dataset.id); showToast('Eliminada', 'success'); render(); }

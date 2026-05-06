@@ -31,7 +31,7 @@ function save(key, data) {
   localStorage.setItem(key, JSON.stringify(data));
 }
 
-// Inicializa la app descargando datos de Supabase a la caché local
+// Inicializa la app descargando datos de Supabase a la cachÃ© local
 export async function initStore() {
   try {
     const [clientsRes, quotesRes] = await Promise.all([
@@ -100,7 +100,7 @@ export function saveClient(client) {
     client.updatedAt = client.createdAt;
     clients.push(client);
   }
-  // Guardar en local (síncrono, UI rápido)
+  // Guardar en local (sÃ­ncrono, UI rÃ¡pido)
   save(STORAGE_KEYS.clients, clients);
   
   // Guardar en la nube (background)

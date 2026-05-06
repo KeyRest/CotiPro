@@ -1,243 +1,281 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { formatCurrency, formatDate, getClient } from './store.js';
 
-export async function generatePDF(quotation) {
-  const client = getClient(quotation.clientId) || {};
-  const activities = quotation.activities || [];
-  const priceItems = quotation.priceItems || [];
-  const total = priceItems.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
-  const qNumber = String(quotation.number).padStart(4, '0');
-  
-  // Nombre de archivo seguro
-  let clientName = (client.name || 'Cliente').replace(/[^a-zA-Z0-9\s]/g, '').trim();
+export async function generatePDF(quotation, client) {
+  const qNumber = String(quotation.id).padStart(4, '0');
+  let clientName = client.name || 'Cliente';
   clientName = clientName.replace(/\s+/g, '_') || 'Cliente';
   const fileName = `${clientName}_COT-${qNumber}.pdf`;
 
-  // Contenedor temporal visible para html2canvas (posición fija fuera de vista)
-  const container = document.createElement('div');
-  container.style.position = 'fixed';
-  container.style.left = '0';
-  container.style.top = '0';
-  container.style.width = '794px'; // Ancho A4 a 96dpi
-  container.style.backgroundColor = '#ffffff';
-  container.style.color = '#1e293b';
-  container.style.fontFamily = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-  container.style.padding = '50px';
-  container.style.boxSizing = 'border-box';
-  container.style.zIndex = '-9999';
-  container.style.opacity = '1'; // Debe ser visible para html2canvas
+  // Overlay de carga
+  const overlay = document.createElement('div');
+  overlay.style.position = 'fixed';
+  overlay.style.top = '0';
+  overlay.style.left = '0';
+  overlay.style.width = '100vw';
+  overlay.style.height = '100vh';
+  overlay.style.backgroundColor = 'rgba(255,255,255,0.95)';
+  overlay.style.zIndex = '9998';
+  overlay.style.display = 'flex';
+  overlay.style.flexDirection = 'column';
+  overlay.style.justifyContent = 'center';
+  overlay.style.alignItems = 'center';
+  overlay.style.fontFamily = 'Arial, sans-serif';
+  overlay.style.color = '#203a60';
+  overlay.innerHTML = `
+    <h2 style="margin: 0 0 10px 0;">Generando Cotización de Lujo...</h2>
+    <p style="margin: 0; color: #64748b;">Estructurando páginas perfectas...</p>
+  `;
+  document.body.appendChild(overlay);
 
-  container.innerHTML = `
-    <!-- HEADER -->
-    <table style="width: 100%; margin-bottom: 25px; border-collapse: collapse;">
+  // Funciones de utilidad
+  const formatDate = (dateString) => {
+    if (!dateString) return '';
+    const date = new Date(dateString);
+    return date.toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
+  };
+  const formatCurrency = (amount) => {
+    return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC' }).format(amount);
+  };
+
+  const activities = Array.isArray(quotation.activities)
+    ? quotation.activities.filter(a => a && a.trim() !== '')
+    : (typeof quotation.activities === 'string' ? quotation.activities.split('\n') : []).filter(a => a.trim() !== '');
+  const priceItems = quotation.priceItems || [];
+  const total = priceItems.reduce((acc, item) => acc + (parseFloat(item.amount) || 0), 0);
+
+  // Cargar imagen del logo antes de empezar
+  const logoUrl = '/logof.png';
+  let logoHtml = '';
+  try {
+    await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        logoHtml = `<img src="${canvas.toDataURL('image/png')}" style="max-width: 130px; max-height: 80px; object-fit: contain;" />`;
+        resolve();
+      };
+      img.onerror = resolve; // Continue without logo if it fails
+      img.src = logoUrl;
+    });
+  } catch(e) {}
+  if (!logoHtml) {
+    logoHtml = `<div style="width: 130px; height: 80px; display: flex; align-items: center; font-weight: bold; font-size: 14px; color: #0c96c7;">TECNO CONST.</div>`;
+  }
+
+  // Dimensiones A4 a 96DPI
+  const PAGE_WIDTH = 794;
+  const PAGE_HEIGHT = 1123;
+  const PADDING = 40; // padding interno
+  const MAX_CONTENT_HEIGHT = PAGE_HEIGHT - (PADDING * 2);
+
+  // Contenedor de trabajo oculto
+  const workContainer = document.createElement('div');
+  workContainer.style.position = 'absolute';
+  workContainer.style.top = '0';
+  workContainer.style.left = '0';
+  workContainer.style.zIndex = '9999';
+  workContainer.style.width = `${PAGE_WIDTH}px`;
+  workContainer.style.backgroundColor = '#ffffff';
+  workContainer.style.color = '#203a60';
+  workContainer.style.fontFamily = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+  document.body.appendChild(workContainer);
+
+  const pages = [];
+  let currentPage = null;
+  let currentContent = null;
+
+  const createNewPage = () => {
+    const page = document.createElement('div');
+    page.style.width = `${PAGE_WIDTH}px`;
+    page.style.height = `${PAGE_HEIGHT}px`;
+    page.style.backgroundColor = '#ffffff';
+    page.style.padding = `${PADDING}px`;
+    page.style.boxSizing = 'border-box';
+    page.style.position = 'relative';
+
+    const content = document.createElement('div');
+    page.appendChild(content);
+
+    workContainer.appendChild(page);
+    pages.push(page);
+    currentPage = page;
+    currentContent = content;
+  };
+
+  const addBlockToPage = (htmlBlock) => {
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = htmlBlock;
+    currentContent.appendChild(tempDiv);
+
+    // Revisar si se desborda
+    if (currentContent.offsetHeight > MAX_CONTENT_HEIGHT) {
+      // Remover y pasar a nueva página
+      currentContent.removeChild(tempDiv);
+      createNewPage();
+      currentContent.appendChild(tempDiv);
+    }
+  };
+
+  // ----- EMPEZAR CONSTRUCCIÓN -----
+  createNewPage();
+
+  // 1. HEADER
+  addBlockToPage(`
+    <table style="width: 100%; border-bottom: 2px solid #0c96c7; padding-bottom: 20px; margin-bottom: 30px;">
       <tr>
-        <td style="width: 100px; vertical-align: top;">
-          <img id="pdf-logo" src="/logof.png" style="max-width: 120px; max-height: 80px; object-fit: contain;" crossorigin="anonymous" />
+        <td style="width: 140px; vertical-align: middle;">${logoHtml}</td>
+        <td style="vertical-align: middle; padding-left: 15px;">
+          <h1 style="margin: 0; font-size: 26px; color: #203a60; font-weight: 800; letter-spacing: 1px;">TECNO CONSTRUCCIONES</h1>
+          <p style="margin: 4px 0 0 0; font-size: 11px; color: #64748b; letter-spacing: 2px; text-transform: uppercase;">Construcción · Diseño Arquitectónico</p>
         </td>
-        <td style="vertical-align: top; padding-top: 10px;">
-          <h1 style="margin: 0; font-size: 24px; color: #1e3a5f;">TECNO CONSTRUCCIONES</h1>
-          <p style="margin: 5px 0 0 0; font-size: 12px; color: #64748b;">Construcción · Remodelación · Diseño Arquitectónico</p>
-        </td>
-        <td style="text-align: right; vertical-align: top; width: 220px;">
-          <h2 style="margin: 0; font-size: 26px; color: #2563eb;">PRESUPUESTO</h2>
-          <table style="width: 100%; margin-top: 10px; border-collapse: collapse;">
-            <tr>
-              <td style="font-size: 12px; color: #64748b; text-align: right; padding-right: 10px;">Fecha:</td>
-              <td style="font-size: 12px; font-weight: bold; text-align: right; white-space: nowrap;">${formatDate(quotation.date || quotation.createdAt)}</td>
-            </tr>
-            <tr>
-              <td style="font-size: 12px; color: #64748b; text-align: right; padding-right: 10px;">N°:</td>
-              <td style="font-size: 12px; font-weight: bold; text-align: right;">COT-${qNumber}</td>
-            </tr>
-            <tr>
-              <td style="font-size: 12px; color: #64748b; text-align: right; padding-right: 10px;">ID Cliente:</td>
-              <td style="font-size: 12px; font-weight: bold; text-align: right;">${(client.rtn || qNumber)}</td>
-            </tr>
-          </table>
+        <td style="text-align: right; vertical-align: middle;">
+          <h2 style="margin: 0; font-size: 32px; color: #0c96c7; font-weight: 300; letter-spacing: 2px;">COTIZACIÓN</h2>
+          <p style="margin: 8px 0 0 0; font-size: 14px; font-weight: bold; color: #203a60;">N° COT-${qNumber}</p>
+          <p style="margin: 2px 0 0 0; font-size: 13px; color: #64748b;">${formatDate(quotation.date || quotation.createdAt)}</p>
         </td>
       </tr>
     </table>
+  `);
 
-    <!-- DIVIDER -->
-    <div style="height: 4px; background-color: #2563eb; margin-bottom: 25px;"></div>
-
-    <!-- CLIENT / AUTHOR -->
-    <table style="width: 100%; margin-bottom: 25px; border-collapse: collapse;">
+  // 2. INFO CLIENTE
+  addBlockToPage(`
+    <table style="width: 100%; margin-bottom: 35px;">
       <tr>
-        <td style="width: 48%; background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 15px; vertical-align: top;">
-          <p style="margin: 0 0 5px 0; font-size: 11px; font-weight: bold; color: #2563eb;">FACTURAR A</p>
-          <p style="margin: 0 0 5px 0; font-size: 14px; font-weight: bold;">${client.name || 'N/A'}</p>
-          ${client.phone ? `<p style="margin: 0 0 3px 0; font-size: 12px; color: #475569;">Tel: ${client.phone}</p>` : ''}
-          ${client.email ? `<p style="margin: 0 0 3px 0; font-size: 12px; color: #475569;">${client.email}</p>` : ''}
+        <td style="width: 50%; padding: 20px; background-color: #f8fafc; border-left: 3px solid #203a60;">
+          <p style="margin: 0 0 8px 0; font-size: 10px; font-weight: bold; color: #64748b; letter-spacing: 1.5px; text-transform: uppercase;">Preparado para</p>
+          <p style="margin: 0 0 5px 0; font-size: 18px; font-weight: 700; color: #203a60;">${client.name || 'N/A'}</p>
+          ${client.rtn ? `<p style="margin: 0 0 4px 0; font-size: 13px; color: #475569;">ID/RTN: <span style="color:#203a60">${client.rtn}</span></p>` : ''}
+          ${client.phone ? `<p style="margin: 0 0 4px 0; font-size: 13px; color: #475569;">Teléfono: <span style="color:#203a60">${client.phone}</span></p>` : ''}
+          ${client.email ? `<p style="margin: 0 0 4px 0; font-size: 13px; color: #475569;">Correo: <span style="color:#203a60">${client.email}</span></p>` : ''}
         </td>
         <td style="width: 4%;"></td>
-        <td style="width: 48%; background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 15px; vertical-align: top;">
-          <p style="margin: 0 0 5px 0; font-size: 11px; font-weight: bold; color: #2563eb;">AUTOR</p>
-          <p style="margin: 0; font-size: 14px; font-weight: bold;">${quotation.author || 'Tecno Construcciones'}</p>
+        <td style="width: 46%; padding: 20px; background-color: #f8fafc; border-left: 3px solid #0c96c7; vertical-align: top;">
+          <p style="margin: 0 0 8px 0; font-size: 10px; font-weight: bold; color: #64748b; letter-spacing: 1.5px; text-transform: uppercase;">Detalles de la Oferta</p>
+          <p style="margin: 0 0 6px 0; font-size: 13px; color: #475569;"><strong>Elaborado por:</strong> <span style="color:#203a60">${quotation.author || 'Tecno Construcciones'}</span></p>
+          <p style="margin: 0 0 6px 0; font-size: 13px; color: #475569;"><strong>Validez:</strong> <span style="color:#203a60">${quotation.validityDays || 15} días</span></p>
         </td>
       </tr>
     </table>
+  `);
 
-    <!-- VALIDITY & COMMENTS -->
-    <table style="width: 100%; margin-bottom: 25px; border-collapse: collapse;">
-      <tr>
-        <td style="width: 48%; vertical-align: top;">
-          <p style="margin: 0 0 5px 0; font-size: 11px; font-weight: bold; color: #64748b;">VÁLIDO POR</p>
-          <p style="margin: 0; font-size: 13px; font-weight: bold;">${quotation.validityDays || 15} días</p>
-        </td>
-        <td style="width: 4%;"></td>
-        <td style="width: 48%; vertical-align: top;">
-          <p style="margin: 0 0 5px 0; font-size: 11px; font-weight: bold; color: #64748b;">COMENTARIOS</p>
-          <p style="margin: 0; font-size: 13px; color: #334155;">${quotation.comments || '—'}</p>
-        </td>
-      </tr>
-    </table>
+  // 3. OBSERVACIONES
+  if (quotation.comments) {
+    addBlockToPage(`
+      <div style="margin-bottom: 30px; padding: 15px 20px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 4px;">
+        <p style="margin: 0 0 5px 0; font-size: 11px; font-weight: bold; color: #203a60; text-transform: uppercase; letter-spacing: 1px;">Observaciones Generales</p>
+        <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.5;">${quotation.comments}</p>
+      </div>
+    `);
+  }
 
-    <!-- ACTIVITIES -->
-    <table style="width: 100%; margin-bottom: 25px; border-collapse: collapse; border: 1px solid #e2e8f0;">
+  // 4. ACTIVIDADES (UNO POR UNO PARA NO CORTAR)
+  if (activities.length > 0) {
+    addBlockToPage(`
+      <h3 style="margin: 0 0 15px 0; font-size: 14px; font-weight: 700; color: #203a60; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">Alcance del Proyecto</h3>
+    `);
+    
+    activities.forEach((act, idx) => {
+      addBlockToPage(`
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px;">
+          <tr style="border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 8px 10px; width: 40px; font-size: 13px; color: #0c96c7; font-weight: bold; vertical-align: top;">${String(idx + 1).padStart(2, '0')}.</td>
+            <td style="padding: 8px 10px; font-size: 13.5px; color: #334155; line-height: 1.4; vertical-align: top;">${act}</td>
+          </tr>
+        </table>
+      `);
+    });
+    addBlockToPage(`<div style="height: 20px;"></div>`);
+  }
+
+  // 5. PRECIOS (UNO POR UNO)
+  addBlockToPage(`
+    <h3 style="margin: 0 0 15px 0; font-size: 14px; font-weight: 700; color: #203a60; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px;">Desglose de Inversión</h3>
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px;">
       <thead>
         <tr>
-          <th style="background-color: #2563eb; color: #ffffff; padding: 10px; text-align: center; font-size: 12px; width: 50px; border-right: 1px solid #60a5fa;">N°</th>
-          <th style="background-color: #2563eb; color: #ffffff; padding: 10px; text-align: left; font-size: 12px;">Actividades a realizar</th>
+          <th style="background-color: #203a60; color: #ffffff; padding: 12px 15px; text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase;">Descripción de Rubros</th>
+          <th style="background-color: #203a60; color: #ffffff; padding: 12px 15px; text-align: right; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; width: 180px;">Costo Estimado</th>
         </tr>
       </thead>
-      <tbody>
-        ${activities.map((act, idx) => `
-          <tr style="background-color: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-            <td style="padding: 10px; font-size: 13px; text-align: center; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0;">${idx + 1}</td>
-            <td style="padding: 10px; font-size: 13px; border-bottom: 1px solid #e2e8f0;">${act}</td>
-          </tr>
-        `).join('')}
-      </tbody>
     </table>
+  `);
 
-    <!-- PRICES -->
-    <table style="width: 100%; margin-bottom: 20px; border-collapse: collapse; border: 1px solid #e2e8f0;">
-      <thead>
-        <tr>
-          <th style="background-color: #1e3a5f; color: #ffffff; padding: 10px; text-align: left; font-size: 12px; border-right: 1px solid #334155;">Descripción de Rubros</th>
-          <th style="background-color: #1e3a5f; color: #ffffff; padding: 10px; text-align: right; font-size: 12px; width: 150px;">Costo</th>
+  priceItems.forEach((item, idx) => {
+    addBlockToPage(`
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background-color: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'}; border-bottom: 1px solid #e2e8f0;">
+          <td style="padding: 15px; font-size: 13.5px; font-weight: 500; color: #203a60;">${item.description}</td>
+          <td style="padding: 15px; font-size: 14px; font-weight: 600; color: #203a60; text-align: right; width: 180px;">${formatCurrency(item.amount || 0)}</td>
         </tr>
-      </thead>
-      <tbody>
-        ${priceItems.map((item, idx) => `
-          <tr style="background-color: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-            <td style="padding: 10px; font-size: 13px; font-weight: bold; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0;">${item.description}</td>
-            <td style="padding: 10px; font-size: 13px; font-weight: bold; text-align: right; border-bottom: 1px solid #e2e8f0;">${formatCurrency(item.amount || 0)}</td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
+      </table>
+    `);
+  });
 
-    <!-- TOTAL -->
-    <table style="width: 100%; margin-bottom: 30px; border-collapse: collapse;">
+  // 6. TOTAL
+  addBlockToPage(`
+    <table style="width: 100%; margin-top: 20px; margin-bottom: 30px;">
       <tr>
-        <td style="width: 60%;"></td>
-        <td style="width: 40%; background-color: #f1f5f9; padding: 15px; border-left: 4px solid #2563eb;">
+        <td style="width: 55%;"></td>
+        <td style="width: 45%; background-color: #203a60; padding: 20px; border-radius: 4px;">
           <table style="width: 100%;">
             <tr>
-              <td style="font-size: 18px; font-weight: bold; color: #1e3a5f;">TOTAL:</td>
-              <td style="font-size: 18px; font-weight: bold; color: #1e3a5f; text-align: right;">${formatCurrency(total)}</td>
+              <td style="font-size: 14px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; vertical-align: middle;">Inversión Total</td>
+              <td style="font-size: 24px; font-weight: 800; color: #ffffff; text-align: right; vertical-align: middle;">${formatCurrency(total)}</td>
             </tr>
           </table>
         </td>
       </tr>
     </table>
+  `);
 
-    <!-- FOOTER NOTE -->
-    ${quotation.footerNote ? `
-    <div style="margin-bottom: 30px; padding: 15px; background-color: #eff6ff; border-left: 4px solid #3b82f6;">
-      <p style="margin: 0; font-size: 12px; color: #1e3a5f; font-style: italic;">${quotation.footerNote}</p>
-    </div>` : ''}
+  // 7. FOOTER NOTE & SIGNATURE
+  const footerNoteHtml = quotation.footerNote ? `
+    <div style="margin-bottom: 40px; padding: 20px; background-color: #fefce8; border: 1px solid #fef08a; border-left: 4px solid #0c96c7;">
+      <p style="margin: 0; font-size: 12.5px; color: #451a03; line-height: 1.5; font-style: italic;">${quotation.footerNote}</p>
+    </div>` : '';
 
-    <!-- FOOTER -->
-    <div style="border-top: 2px solid #e2e8f0; padding-top: 20px; text-align: center;">
-      <p style="margin: 0; font-size: 12px; color: #64748b; font-weight: bold;">info@tecnoconstrucciones.com</p>
-      <p style="margin: 8px 0 0 0; font-size: 13px; font-weight: bold; color: #2563eb; text-transform: uppercase;">¡Gracias por su confianza!</p>
+  addBlockToPage(`
+    ${footerNoteHtml}
+    <div style="margin-top: 40px; border-top: 1px solid #e2e8f0; padding-top: 25px; text-align: center;">
+      <p style="margin: 0; font-size: 14px; font-weight: bold; color: #203a60; text-transform: uppercase; letter-spacing: 1.5px;">TECNO CONSTRUCCIONES</p>
     </div>
-  `;
-
-  document.body.appendChild(container);
+  `);
 
   try {
-    // Esperar a que el logo cargue
-    const img = container.querySelector('#pdf-logo');
-    if (img && !img.complete) {
-      await new Promise((resolve) => {
-        img.onload = resolve;
-        img.onerror = resolve;
+    window.scrollTo(0, 0);
+    await new Promise(r => setTimeout(r, 500));
+
+    // Generar PDF usando jsPDF y html2canvas de forma pura, página por página
+    const pdf = new jsPDF('p', 'mm', 'a4');
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = pdf.internal.pageSize.getHeight();
+
+    for (let i = 0; i < pages.length; i++) {
+      if (i > 0) pdf.addPage();
+      
+      const canvas = await html2canvas(pages[i], {
+        scale: 2,
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff'
       });
-    }
-
-    // Pequeña pausa para que el navegador renderice todo
-    await new Promise(r => setTimeout(r, 300));
-
-    const canvas = await html2canvas(container, {
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      backgroundColor: '#ffffff',
-      width: container.scrollWidth,
-      height: container.scrollHeight,
-      scrollX: 0,
-      scrollY: 0
-    });
-
-    const imgData = canvas.toDataURL('image/png');
-    
-    const pdf = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4'
-    });
-
-    const MARGIN = 12; // mm — margen uniforme en los 4 lados
-    const pageW = 210;  // A4 ancho mm
-    const pageH = 297;  // A4 alto mm
-    const usableW = pageW - (MARGIN * 2);
-    const usableH = pageH - (MARGIN * 2);
-
-    // Calcular la altura proporcional de la imagen al ancho utilizable
-    const imgWidth = usableW;
-    const imgHeight = (canvas.height * usableW) / canvas.width;
-
-    let yOffset = 0;
-    let page = 0;
-
-    while (yOffset < imgHeight) {
-      if (page > 0) {
-        pdf.addPage();
-      }
-
-      // Recortar la porción de imagen correspondiente a esta página
-      const sourceY = (yOffset / imgHeight) * canvas.height;
-      const sourceH = Math.min(
-        (usableH / imgHeight) * canvas.height,
-        canvas.height - sourceY
-      );
-      const destH = Math.min(usableH, imgHeight - yOffset);
-
-      // Crear un canvas recortado para esta página
-      const pageCanvas = document.createElement('canvas');
-      pageCanvas.width = canvas.width;
-      pageCanvas.height = sourceH;
-      const ctx = pageCanvas.getContext('2d');
-      ctx.drawImage(canvas, 0, sourceY, canvas.width, sourceH, 0, 0, canvas.width, sourceH);
-
-      const pageImgData = pageCanvas.toDataURL('image/png');
-      pdf.addImage(pageImgData, 'PNG', MARGIN, MARGIN, imgWidth, destH);
-
-      yOffset += usableH;
-      page++;
+      
+      const imgData = canvas.toDataURL('image/jpeg', 1.0);
+      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
     }
 
     pdf.save(fileName);
-
   } catch (err) {
     console.error('Error al generar PDF:', err);
     alert('Error al generar el PDF. Revisa la consola.');
   } finally {
-    document.body.removeChild(container);
+    document.body.removeChild(workContainer);
+    document.body.removeChild(overlay);
   }
 }

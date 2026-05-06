@@ -336,6 +336,7 @@ export function renderQuotationForm(editId) {
     showToast('Cotización guardada', 'success');
 
     // Generar PDF con los datos recién guardados
-    generatePDF(saved).then(() => showToast('PDF descargado', 'success'));
+    const clientObj = clients.find(cl => cl.id === clientId) || {};
+    generatePDF(saved, clientObj).then(() => showToast('PDF descargado', 'success'));
   });
 }
